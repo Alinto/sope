@@ -28,6 +28,9 @@
  */
 
 #import "SBJsonParser.h"
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
 
 @interface SBJsonParser (SBJsonPrivate)
 
@@ -481,12 +484,11 @@ static char ctrl[0x22];
         }
         
         while (isdigit(*d)) {
-            val *= 10;
-            if (val < 0)
+            /* checked before the arithmetic: signed overflow is undefined, and an optimising compiler may drop
+               the old "val < 0" tests after it */
+            if (val > (LLONG_MAX - (*d - '0')) / 10)
                 goto longlong_overflow;
-            val += *d - '0';
-            if (val < 0)
-                goto longlong_overflow;
+            val = val * 10 + (*d - '0');
             d++;
         }
         
@@ -496,6 +498,27 @@ static char ctrl[0x22];
     } else {
         // jumped to by simple branch, if an overflow occured
         longlong_overflow:;
+        
+        /* GNUstep's NSDecimalNumber -initWithString: overruns a stack buffer on a mantissa
+           of more than ~45 digits (stack smashing abort with -fstack-protector, garbage digits from 39 on). Any JSON
+           body reaches here (SOGo's pre-auth /connect parses its body), so one request killed a sogod worker. A
+           number with more digits than NSDecimal can hold (NSDecimalMaxDigit, 38) becomes a double instead. */
+        {
+            unsigned digits = 0;
+            const char *q;
+            for (q = ns; q < c && 'e' != *q && 'E' != *q; q++)
+                if (isdigit(*q))
+                    digits++;
+            if (digits > NSDecimalMaxDigit) {
+                double dv = strtod(ns, NULL);
+                if (!isfinite(dv)) {
+                    [self addErrorWithCode:EPARSENUM description: @"Number out of range"];
+                    return NO;
+                }
+                *o = [NSNumber numberWithDouble:dv];
+                return YES;
+            }
+        }
         
         id str = [[NSString alloc] initWithBytesNoCopy:(char*)ns
                                                 length:c - ns
