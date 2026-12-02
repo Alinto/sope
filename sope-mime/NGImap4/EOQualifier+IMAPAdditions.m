@@ -58,6 +58,42 @@ initDateLocale()
 
 /* building search qualifiers */
 
+/*
+  Values reach an IMAP command line. RFC 3501: a quoted string escapes " and \\ and cannot hold CR, LF or NUL. Other
+  control characters are refused as well: no search needs them, and a literal would need a continuation round trip.
+  Returns the quoted string, nil if the value cannot be sent as one.
+*/
+static NSString *_imap4QuotedString(id _value) {
+  NSString *s;
+  NSUInteger i, n;
+
+  s = [_value stringValue];
+  n = [s length];
+  for (i = 0; i < n; i++) {
+    unichar c = [s characterAtIndex:i];
+    if (c < 0x20 || c == 0x7F)
+      return nil;
+  }
+  s = [s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+  s = [s stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+  return [NSString stringWithFormat:@"\"%@\"", s];
+}
+
+/* A value sent without quotes (keyword, header name, number, UID set): RFC 3501 atom characters and the * of a set. */
+static BOOL _imap4IsAtom(id _value) {
+  NSString *s;
+  NSUInteger i, n;
+
+  s = [_value stringValue];
+  n = [s length];
+  for (i = 0; i < n; i++) {
+    unichar c = [s characterAtIndex:i];
+    if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '(' || c == ')' || c == '{' || c == '%' || c == ']')
+      return NO;
+  }
+  return n > 0;
+}
+
 static NSArray *FlagKeyWords = nil;
 static NSArray *OtherKeyWords = nil;
 static BOOL    debugOn = NO;
@@ -293,8 +329,10 @@ static void _initImap4SearchCategory(void) {
     if (insertNot) [search appendString:@"NOT "];
     if ([FlagKeyWords containsObject:uvalue])
       [search appendString:uvalue];
-    else
+    else if (_imap4IsAtom(lvalue))
       [search appendFormat: @"KEYWORD %@", lvalue];
+    else
+      return [self invalidImap4SearchQualifier:@"invalid keyword"];
   }
   return nil;
 }
@@ -333,7 +371,7 @@ andComparisonSelector:(SEL)lselector {
 {
   // TODO: this needs to get reworked
   /* returns exception on fail */
-  NSString *lkey;
+  NSString *lkey, *quoted;
   id       lvalue;
   SEL      lselector;
   
@@ -379,6 +417,8 @@ andComparisonSelector:(SEL)lselector {
       return [self invalidImap4SearchQualifier:@"unexpected qualifier 2"];
     }
     
+    if (!_imap4IsAtom(lvalue))
+      return [self invalidImap4SearchQualifier:@"invalid value"];
     [search appendString:@"UID "];
     [search appendString:[lvalue stringValue]];
     return nil;
@@ -389,6 +429,8 @@ andComparisonSelector:(SEL)lselector {
       return [self invalidImap4SearchQualifier:@"'MODSEQ' can only take 'EOQualifierOperatorGreaterThanOrEqualTo' as qualifier operator"];
     }
     
+    if (!_imap4IsAtom(lvalue))
+      return [self invalidImap4SearchQualifier:@"invalid value"];
     [search appendString:@"MODSEQ "];
     [search appendString:[lvalue stringValue]];
     return nil;
@@ -403,7 +445,9 @@ andComparisonSelector:(SEL)lselector {
       [search appendString:@"SMALLER "];
     else
       return [self invalidImap4SearchQualifier:@"unexpected qualifier 3"];
-        
+
+    if (!_imap4IsAtom(lvalue))
+      return [self invalidImap4SearchQualifier:@"invalid value"];
     [search appendString:[lvalue stringValue]];
 
     return nil;
@@ -431,10 +475,11 @@ andComparisonSelector:(SEL)lselector {
 		     @"OtherKeyWords)"];
     }
     
+    if ((quoted = _imap4QuotedString(lvalue)) == nil)
+      return [self invalidImap4SearchQualifier:@"value cannot be a quoted string"];
     [search appendString:lkey];
-    [search appendString:@" \""];
-    [search appendString:[lvalue stringValue]];
-    [search appendString:@"\""];
+    [search appendString:@" "];
+    [search appendString:quoted];
     return nil;
   }
   
@@ -443,11 +488,12 @@ andComparisonSelector:(SEL)lselector {
       !sel_isEqual(lselector, EOQualifierOperatorCaseInsensitiveLike))
     return [self invalidImap4SearchQualifier:@"unexpected qualifier 5"];
   
+  if (!_imap4IsAtom(lkey) || (quoted = _imap4QuotedString(lvalue)) == nil)
+    return [self invalidImap4SearchQualifier:@"header name or value not valid in IMAP"];
   [search appendString:@"HEADER "];
   [search appendString:lkey];
-  [search appendString:@" \""];
-  [search appendString:[lvalue stringValue]];
-  [search appendString:@"\""];
+  [search appendString:@" "];
+  [search appendString:quoted];
   return nil;
 }
 
