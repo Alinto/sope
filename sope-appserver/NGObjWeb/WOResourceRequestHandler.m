@@ -36,6 +36,17 @@
 
 @end
 
+static BOOL _isUnsafeResourcePathComponent(NSString *_component) {
+  if ([_component length] == 0)
+    return NO;
+  if ([_component rangeOfString:@"/"].location != NSNotFound)
+    return YES;
+  if ([_component rangeOfString:@"\\"].location != NSNotFound)
+    return YES;
+  return ([_component isEqualToString:@"."]
+          || [_component isEqualToString:@".."]);
+}
+
 @implementation WOResourceRequestHandler
 
 static BOOL debugOn = NO;
@@ -80,11 +91,19 @@ static BOOL debugOn = NO;
     languages    = [_request browserLanguages];
     resourceName = [handlerPath objectAtIndex:0];
   }
-  
-  resourcePath = [[app resourceManager]
-                       pathForResourceNamed:resourceName
-                       inFramework:nil
-                       languages:languages];
+
+  /* A resource name (and the language) is a single path component: reject
+     any path separator, '/' or '\' (a separator for GNUstep's path methods),
+     and "." / "..", so that the path can't leave the resource directories. */
+  if (_isUnsafeResourcePathComponent(resourceName)
+      || ([handlerPath count] > 1
+          && _isUnsafeResourcePathComponent([handlerPath objectAtIndex:0])))
+    resourcePath = nil;
+  else
+    resourcePath = [[app resourceManager]
+                         pathForResourceNamed:resourceName
+                         inFramework:nil
+                         languages:languages];
   if (debugOn) [self logWithFormat:@"  resource path: '%@'", resourcePath];
 
   data = (resourcePath != nil)
