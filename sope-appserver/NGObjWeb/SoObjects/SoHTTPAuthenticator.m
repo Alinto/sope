@@ -37,6 +37,18 @@
 @end
 #endif
 
+static BOOL _hasControlCharacters(NSString *s) {
+  NSUInteger i, max;
+  unichar c;
+
+  for (i = 0, max = [s length]; i < max; i++) {
+    c = [s characterAtIndex:i];
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f))
+      return YES;
+  }
+  return NO;
+}
+
 @implementation SoHTTPAuthenticator
 
 /* HTTP basic authentication */
@@ -257,6 +269,12 @@
   
   user = [k substringToIndex:rng.location];
   pwd  = [k substringFromIndex:(rng.location + rng.length)];
+
+  /* a control character in the login would forge lines in the log */
+  if (_hasControlCharacters(user)) {
+    [self logWithFormat:@"got malformed basic credentials!"];
+    return [self unauthorized:@"malformed basic credentials!" inContext:_ctx];
+  }
   
   rng = [user rangeOfString:@"\\"];
   if (rng.length > 0) {
