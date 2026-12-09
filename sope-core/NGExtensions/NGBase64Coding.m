@@ -107,9 +107,9 @@ static int NSStringMaxLineWidth = 1024;
     if (decode_base64(src, len, dest, destSize, &destLength) == 0) {
       NSAssert (destLength < destSize, @"buffer overflow");
       if (*dest == '\0' && destLength > 0) {
-        [self errorWithFormat: @"(%s): could not decode '%@' as string (contains \\0 bytes)!", 
+        [self errorWithFormat: @"(%s): could not decode '%@' as string (contains \\0 bytes)!",
               __PRETTY_FUNCTION__, self];
-        abort(); // not executed past this point
+        free(dest);
         result = nil;
       }
       else {

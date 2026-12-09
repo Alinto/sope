@@ -189,11 +189,20 @@ NGUnescapeUrlBuffer(const unsigned char *_source, unsigned char *_dest)
         done = YES;
       }
       else if (_isHexDigit(c)) { // hex-escaped char, like '%F3'
-        int decChar = _valueOfHexChar(c);
-        _source++;
-        c = *_source;
-        decChar = decChar * 16 + _valueOfHexChar(c);
-        *_dest = (unsigned char)decChar;
+        if (_source[1] == '\0') {
+          // Only one hex digit before the end: keep "%X" as is and never
+          // step past the terminating NUL
+          *_dest = '%'; _dest++;
+          *_dest = c;
+          done = YES;
+        }
+        else {
+          int decChar = _valueOfHexChar(c);
+          _source++;
+          c = *_source;
+          decChar = decChar * 16 + _valueOfHexChar(c);
+          *_dest = (unsigned char)decChar;
+        }
       }
       else // escaped char, like '%%' -> '%'
         *_dest = c;
