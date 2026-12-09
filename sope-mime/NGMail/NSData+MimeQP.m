@@ -114,10 +114,15 @@ static Class NGMimeTypeClass = Nil;
           //             =?utf-8?q?b?=)
           if (tmp == -1) // first whitespace found
             tmp = bufLen;
-          buffer[bufLen++] = bytes[cnt];
+          // A decoded word can be longer than its encoded form (charsets
+          // that turn one byte into several characters): never write past
+          // the buffer
+          if (bufLen < maxBufLen)
+            buffer[bufLen++] = bytes[cnt];
         } else {
           encodedLastWord = NO;
-          buffer[bufLen++] = bytes[cnt];
+          if (bufLen < maxBufLen)
+            buffer[bufLen++] = bytes[cnt];
         }
       }
       else if (status == NGMimeMessageParser_quoted_charSet) {
@@ -198,7 +203,7 @@ static Class NGMimeTypeClass = Nil;
       }
     }
     if (appendLC) {
-      if (cnt < length) {
+      if (cnt < length && bufLen < maxBufLen) {
         buffer[bufLen] = bytes[cnt];
         bufLen++;
       }
