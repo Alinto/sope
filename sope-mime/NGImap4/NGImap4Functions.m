@@ -372,11 +372,20 @@ NSString *
 SaneFolderName(NSString *folderName)
 {
   NSString *saneFName;
+  NSCharacterSet *breaks;
 
   saneFName = [[folderName stringByReplacingString: @"\\"
                                         withString: @"\\\\"]
                 stringByReplacingString: @"\""
                              withString: @"\\\""];
+
+  /* A quoted string cannot hold CR, LF or NUL (RFC 3501): they would end
+     the command line, so drop them. */
+  breaks = [NSCharacterSet characterSetWithCharactersInString:
+             [NSString stringWithFormat: @"\r\n%C", (unichar)0]];
+  if ([saneFName rangeOfCharacterFromSet: breaks].location != NSNotFound)
+    saneFName = [[saneFName componentsSeparatedByCharactersInSet: breaks]
+                  componentsJoinedByString: @""];
 
   return saneFName;
 }

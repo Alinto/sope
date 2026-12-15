@@ -114,6 +114,7 @@ static BOOL         fetchDebug         = NO;
 static NSTimeInterval ConnectionTimeout = 60.0;
 static BOOL         ImapDebugEnabled   = YES;
 static NSArray      *Imap4SystemFlags  = nil;
+static NSCharacterSet *lineBreakSet    = nil; /* CR, LF, NUL */
 
 static NSMutableDictionary *capabilities;
 static NSMutableDictionary *namespaces;
@@ -136,6 +137,8 @@ static NSMutableDictionary *namespaces;
   LogImapEnabled     = [ud boolForKey:@"ImapLogEnabled"]?1:0;
   ProfileImapEnabled = [ud boolForKey:@"ProfileImapEnabled"]?1:0;
   ImapDebugEnabled   = [ud boolForKey:@"ImapDebugEnabled"];
+  lineBreakSet = [[NSCharacterSet characterSetWithCharactersInString:
+                                    [NSString stringWithFormat: @"\r\n%C", (unichar)0]] retain];
 
   /* connect/read/write timeout in seconds, 0 disables it */
   if ([ud objectForKey:@"NGImap4ConnectionTimeout"])
@@ -1836,6 +1839,18 @@ static NSMutableDictionary *namespaces;
 
   struct timeval tv;
   double         ti = 0.0;
+
+  /* A tagged command is one line: CR, LF or NUL in it (e.g. from a folder
+     name) would end it and start other commands. Only untagged continuation
+     data (literals) may hold line breaks. */
+  if (_tag && [_command rangeOfCharacterFromSet: lineBreakSet].location != NSNotFound) {
+    [self logWithFormat: @"refusing an IMAP command holding CR, LF or NUL"];
+    [self->context setLastException:
+           [NGImap4Exception exceptionWithName: @"NGImap4Exception"
+                                        reason: @"IMAP command holds CR, LF or NUL"
+                                      userInfo: nil]];
+    return nil;
+  }
 
   if (ProfileImapEnabled == 1) {
     gettimeofday(&tv, NULL);
