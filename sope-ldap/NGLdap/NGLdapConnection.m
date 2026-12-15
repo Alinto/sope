@@ -280,6 +280,26 @@ static void freeMods(LDAPMod **mods) {
   }
 }
 
+/*
+  libldap takes strlen() of the password: a non-empty password whose bytes are
+  empty (NUL character, or no conversion to the requested encoding) or stop
+  early would be sent as an empty or truncated password. An empty password with
+  a DN is an unauthenticated bind (RFC 4513), which some directories accept.
+*/
+static BOOL _credentialsAreLost(NSString *_cred, const char *p)
+{
+  static NSCharacterSet *nulSet = nil;
+
+  if ([_cred length] == 0)
+    return NO;
+
+  if (!nulSet)
+    nulSet = [[NSCharacterSet characterSetWithRange: NSMakeRange(0, 1)] retain];
+
+  return (p == NULL || *p == '\0'
+          || [_cred rangeOfCharacterFromSet: nulSet].location != NSNotFound);
+}
+
 - (BOOL)bindWithMethod:(NSString *)_method
   binddn:(NSString *)_login credentials:(NSString *)_cred
 {
@@ -309,6 +329,11 @@ static void freeMods(LDAPMod **mods) {
   p = LDAPUseLatin1Creds
     ? [_cred  cString]
     : [_cred  UTF8String];
+
+  if (_credentialsAreLost(_cred, p)) {
+    [self warnWithFormat: @"bind - refusing a password that cannot be sent as it is"];
+    return NO;
+  }
 
   err = (method == LDAP_AUTH_SIMPLE)
     ? ldap_simple_bind_s(self->handle, l, p)
@@ -361,6 +386,11 @@ static void freeMods(LDAPMod **mods) {
     : [_cred  UTF8String];
 
   *_perr = -1;
+  if (_credentialsAreLost(_cred, p))
+    {
+      [self warnWithFormat: @"bind - refusing a password that cannot be sent as it is"];
+      return NO;
+    }
   passwd.bv_val = (char *) p;
   passwd.bv_len = strlen(p);
 
