@@ -109,7 +109,7 @@ static BOOL _hasControlCharacters(NSString *s) {
   
   /*
     Should be 'basic ' (basic + space), but lets be tolerant and allow an
-    arbitary amount of leading spaces.
+    arbitrary amount of leading spaces.
   */
   k = [[_creds substringFromIndex:5] stringByTrimmingLeadWhiteSpaces];
   k = [k stringByDecodingBase64];
@@ -135,7 +135,7 @@ static BOOL _hasControlCharacters(NSString *s) {
 }
 
 - (NSString *)checkCredentials:(NSString *)_creds {
-  /* checks credentials, returnes login if successful */
+  /* checks credentials, returns login if successful */
   NSString *login, *pwd;
   NSArray  *creds;
   
@@ -252,7 +252,7 @@ static BOOL _hasControlCharacters(NSString *s) {
   
   /*
     Should be 'basic ' (basic + space), but lets be tolerant and allow an
-    arbitary amount of leading spaces.
+    arbitrary amount of leading spaces.
   */
   k = [[auth substringFromIndex:5] stringByTrimmingLeadWhiteSpaces];
   if ((k = [k stringByDecodingBase64]) == nil) {
