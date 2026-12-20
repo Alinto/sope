@@ -590,10 +590,10 @@ NSArray *SOGoMailGetDirectChildren(NSArray *_array, NSString *_fn) {
   NSDictionary *result;
   NSArray *uids, *threadUids;
   NSMutableArray *sortedThreads, *sortedThread;
-  NSMutableDictionary *threads;
+  NSMutableDictionary *threads, *uidToThread;
   NSEnumerator *threadsEnum;
-  id rootThread;
-  unsigned int i, j, count;
+  id rootThread, uid, maxUid;
+  NSUInteger i, j, count, threadCount;
 
   // Check cache
   
@@ -613,46 +613,61 @@ NSArray *SOGoMailGetDirectChildren(NSArray *_array, NSString *_fn) {
     {
       // Sort the threads in two steps :
       
-      // 1. Build a dictionary with the root threads
+      // 1. Build dictionaries mapping each thread's max UID and member UIDs
+      //    to its output bucket
 
       uids = [result valueForKey: @"thread"];
       threads = [NSMutableDictionary dictionaryWithCapacity: [uids count]];
+      uidToThread = [NSMutableDictionary dictionaryWithCapacity: [uids count]];
       threadsEnum = [uids objectEnumerator];
       while ((rootThread = [threadsEnum nextObject]))
         {
           threadUids = [self _flattenedArray: rootThread];
-          threadUids = [threadUids sortedArrayUsingSelector: @selector (compare:)];
-          [threads setObject: threadUids forKey: [threadUids lastObject]];
+          threadCount = [threadUids count];
+          if (threadCount == 0)
+            continue;
+
+          if (threadCount > 1)
+            {
+              maxUid = [threadUids objectAtIndex: 0];
+              for (j = 1; j < threadCount; j++)
+                {
+                  uid = [threadUids objectAtIndex: j];
+                  if ([uid compare: maxUid] == NSOrderedDescending)
+                    maxUid = uid;
+                }
+
+              sortedThread = [NSMutableArray arrayWithCapacity: threadCount];
+              [threads setObject: sortedThread forKey: maxUid];
+              for (j = 0; j < threadCount; j++)
+                [uidToThread setObject: sortedThread forKey: [threadUids objectAtIndex: j]];
+            }
+          else
+            {
+              // No sorting required
+              [threads setObject: threadUids forKey: [threadUids objectAtIndex: 0]];
+            }
         }
 
-      // 2. Flatten and sort the threads based on an IMAP SORT
+      // 2. Flatten and sort the threads in a single pass over IMAP SORT
 
       count = [threads count];
       sortedThreads = [NSMutableArray arrayWithCapacity: count];
       if (count > 0)
         {
           uids = [self fetchUIDsInURL: _url qualifier: _qualifier sortOrdering: _so];
-          for (i = 0; i < [uids count]; i++)
+          count = [uids count];
+          for (i = 0; i < count; i++)
             {
-              threadUids = [threads objectForKey: [uids objectAtIndex: i]];
+              uid = [uids objectAtIndex: i];
+
+              sortedThread = [uidToThread objectForKey: uid];
+              if (sortedThread)
+                [sortedThread addObject: uid];
+
+              threadUids = [threads objectForKey: uid];
               if (threadUids)
-                {
-                  if ([threadUids count] > 1)
-                    {
-                      sortedThread = [NSMutableArray arrayWithCapacity: [threadUids count]];
-                      for (j = 0; j < [uids count] && [sortedThread count] < [threadUids count]; j++)
-                        {
-                          if ([threadUids containsObject: [uids objectAtIndex: j]])
-                            [sortedThread addObject: [uids objectAtIndex: j]];
-                        }
-                      [sortedThreads addObject: sortedThread];
-                    }
-                  else
-                    {
-                      // No sorting required
-                      [sortedThreads addObject: threadUids];
-                    }
-                }
+                [sortedThreads addObject: threadUids];
             }
         }
 
