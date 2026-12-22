@@ -58,7 +58,7 @@ static inline NSString *mkStrObj(const unichar *s, unsigned int l) {
 
 static inline id parseWhiteSpaces(NGMailAddressParser *self, BOOL _guessMode) {
   id   returnValue = nil;
-  char text[self->maxLength];
+  char *text = malloc(self->maxLength + 1); // on the heap: a header can be megabytes long
   int  length      = 0;
   
   while (self->dataPos < self->maxLength
@@ -76,6 +76,7 @@ static inline id parseWhiteSpaces(NGMailAddressParser *self, BOOL _guessMode) {
           autorelease];
     }
   }
+  free(text);
   return returnValue;
 }
 
@@ -101,7 +102,7 @@ static inline id parseAtom(NGMailAddressParser *self, BOOL _guessMode) {
   int  keepPos     = self->dataPos; // keep reference for backtracking
   id   returnValue = nil;
   BOOL isAtom      = YES;
-  unichar text[self->maxLength + 2];  // token text
+  unichar *text = malloc((self->maxLength + 2) * sizeof(unichar));  // token text, on the heap
   int  length      = 0;  // token text length
   BOOL done        = NO;
 
@@ -155,6 +156,7 @@ static inline id parseAtom(NGMailAddressParser *self, BOOL _guessMode) {
     self->dataPos = keepPos;
     returnValue = nil;
   }
+  free(text);
   return returnValue;
 }
 
@@ -182,7 +184,7 @@ static inline id parseQText(NGMailAddressParser *self, BOOL _guessMode) {
   int  keepPos     = self->dataPos; // keep reference for backtracking
   id   returnValue = nil;
   BOOL isQText    = YES;
-  unichar text[self->maxLength + 4];  // token text
+  unichar *text = malloc((self->maxLength + 4) * sizeof(unichar));  // token text, on the heap
   int  length      = 0;  // token text length
   BOOL done        = YES;
 
@@ -227,6 +229,7 @@ static inline id parseQText(NGMailAddressParser *self, BOOL _guessMode) {
     self->dataPos = keepPos;
     returnValue = nil;
   }
+  free(text);
   return returnValue;
 }
 
@@ -234,7 +237,7 @@ static inline id parseDText(NGMailAddressParser *self, BOOL _guessMode) {
   int  keepPos     = self->dataPos; // keep reference for backtracking
   id   returnValue = nil;
   BOOL isDText    = YES;
-  unichar text[self->maxLength];  // token text
+  unichar *text = malloc((self->maxLength + 1) * sizeof(unichar));  // token text, on the heap
   int  length      = 0;  // token text length
   BOOL done        = YES;
 
@@ -279,6 +282,7 @@ static inline id parseDText(NGMailAddressParser *self, BOOL _guessMode) {
     self->dataPos = keepPos;
     returnValue = nil;
   }
+  free(text);
   return returnValue;
 }
 
@@ -372,69 +376,133 @@ static inline id parseDomainLiteral(NGMailAddressParser *self, BOOL _guessMode) 
  * The displayName portion is always quoted and multiple addresses will be
  * separated by a comma
  */
+/* First occurrence of a character at or after a position, remembered between
+   calls so that sanitizeMailAddresses: does not scan the rest of a long
+   header again for each address. 'from' is the position of the last scan and
+   'found' its result (or the string length if there is none). */
+typedef struct {
+  unichar c;
+  BOOL scanned;
+  NSUInteger from;
+  NSUInteger found;
+} NGMailAddressCharCache;
+
+static NSUInteger _nextChar (NGMailAddressCharCache *cache,
+                             const unichar *chars, NSUInteger length,
+                             NSUInteger pos)
+{
+  NSUInteger i;
+
+  if (cache->scanned && pos >= cache->from && pos <= cache->found)
+    return cache->found;
+
+  if (cache->scanned && pos < cache->from)
+    {
+      /* Nothing between cache->from and cache->found: only scan up to it. */
+      for (i = pos; i < cache->from && chars[i] != cache->c; i++)
+        ;
+      if (i == cache->from)
+        i = cache->found;
+    }
+  else
+    for (i = pos; i < length && chars[i] != cache->c; i++)
+      ;
+
+  cache->scanned = YES;
+  cache->from = pos;
+  cache->found = i;
+
+  return i;
+}
+
+/* Receives one or more mail addresses. Addresses should be seperated by a comma
+ *
+ * returns a string containing well formated addresses or the input as-is
+ * if it couldn't make sense out of it.
+ * The displayName portion is always quoted and multiple addresses will be
+ * separated by a comma
+ *
+ * The text is walked with offsets into one string ([start, end) is the part
+ * still to parse) instead of copying the rest for each address, which was
+ * quadratic on long headers. Positions below are relative to 'start', as when
+ * the rest was a separate string.
+ */
 + (NSString *) sanitizeMailAddresses:(NSString *)originalAddress
 {
-  NSMutableString* remainder;
-  NSMutableArray* addressList;
+  NSMutableString *cleaned;
+  NSMutableArray *addressList;
   NSString *address, *displayName;
-  NSRange r, a, c;
   NSCharacterSet *whitespace;
-
-  NSUInteger addrStart, addrEnd, commaPos;
+  NGMailAddressCharCache ltCache, gtCache, atCache, commaCache;
+  unichar *chars;
+  NSUInteger total, start, end, len, pos;
+  NSUInteger addrStart, addrEnd, commaPos, atPos;
+  BOOL more;
 
   if (!originalAddress)
     return nil;
 
   whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
   addressList = [NSMutableArray arrayWithCapacity: 1];
-  remainder = [NSMutableString stringWithString: originalAddress];
-  if (![remainder length])
+  cleaned = [NSMutableString stringWithString: originalAddress];
+  if (![cleaned length])
     return @"";
   /* Remove all quotes and double quotes. Double quotes will be added back later */
-  [remainder replaceString: @"'" withString: @""];
-  [remainder replaceString: @"\"" withString: @""];
+  [cleaned replaceString: @"'" withString: @""];
+  [cleaned replaceString: @"\"" withString: @""];
   /* Remove backslashes too, they won't be added back */
-  [remainder replaceString: @"\\" withString: @""];
+  [cleaned replaceString: @"\\" withString: @""];
 
-  while (remainder) {
+  total = [cleaned length];
+  chars = malloc ((total + 1) * sizeof (unichar));
+  [cleaned getCharacters: chars];
+
+  memset (&ltCache, 0, sizeof (ltCache));       ltCache.c = '<';
+  memset (&gtCache, 0, sizeof (gtCache));       gtCache.c = '>';
+  memset (&atCache, 0, sizeof (atCache));       atCache.c = '@';
+  memset (&commaCache, 0, sizeof (commaCache)); commaCache.c = ',';
+
+  start = 0;
+  end = total;
+  more = YES;
+
+  while (more) {
     address = @"";
     displayName = @"";
     addrStart = addrEnd = NSNotFound;
 
     /* strip leading/trailing comma */
-    remainder = (NSMutableString *)[remainder stringByTrimmingCharactersInSet:
-                            [NSCharacterSet characterSetWithCharactersInString: @","]];
-    /* get address part */
-    r = [remainder rangeOfString: @"<"];
-    addrStart = r.location;
+    while (start < end && chars[start] == ',')
+      start++;
+    while (end > start && chars[end - 1] == ',')
+      end--;
+    len = end - start;
 
-    a = [remainder rangeOfString: @"@"];
-    if (a.location != NSNotFound)
-      c = [remainder rangeOfString: @","
-                           options: 0
-                             range: NSMakeRange(a.location+1, [remainder length]-a.location-1)];
+    /* get address part */
+    pos = _nextChar (&ltCache, chars, total, start);
+    addrStart = (pos < end) ? pos - start : NSNotFound;
+
+    pos = _nextChar (&atCache, chars, total, start);
+    atPos = (pos < end) ? pos - start : NSNotFound;
+
+    if (atPos != NSNotFound)
+      pos = _nextChar (&commaCache, chars, total, start + atPos + 1);
     else if (addrStart != NSNotFound)
-      c = [remainder rangeOfString: @","
-                           options: 0
-                             range: NSMakeRange(addrStart+1, [remainder length]-addrStart-1)];
+      pos = _nextChar (&commaCache, chars, total, start + addrStart + 1);
     else
-      c = [remainder rangeOfString: @","
-                           options: 0
-                             range: NSMakeRange(0, [remainder length])];
-    commaPos = c.location;
+      pos = _nextChar (&commaCache, chars, total, start);
+    commaPos = (pos < end) ? pos - start : NSNotFound;
 
     if ((addrStart == NSNotFound) || (commaPos != NSNotFound && commaPos < addrStart))
       addrStart = 0;
     else
       addrStart++;   // consume the '<'
 
-    r = [remainder rangeOfString: @">"
-                         options: 0
-                           range: NSMakeRange(addrStart, [remainder length] - addrStart)];
-    addrEnd = r.location;
+    pos = _nextChar (&gtCache, chars, total, start + addrStart);
+    addrEnd = (pos < end) ? pos - start : NSNotFound;
     if (addrEnd == NSNotFound && commaPos == NSNotFound) {
       /* use all remainder if there's no closing '>' */
-      addrEnd = [remainder length];
+      addrEnd = len;
     }
     else if (!(commaPos == NSNotFound))
       {
@@ -446,14 +514,15 @@ static inline id parseDomainLiteral(NGMailAddressParser *self, BOOL _guessMode) 
 
     /* get address only if there's actually something in between */
     if (addrEnd - addrStart > 0) {
-      address = [remainder substringWithRange:
-                             NSMakeRange(addrStart, addrEnd-addrStart)];
+      address = [NSString stringWithCharacters: chars + start + addrStart
+                                        length: addrEnd - addrStart];
       address = [address stringByTrimmingCharactersInSet: whitespace];
     }
 
     /* get displayName part */
     if (addrStart != NSNotFound && addrStart > 0) {
-      displayName = [remainder substringFromRange: NSMakeRange(0, addrStart-1)];
+      displayName = [NSString stringWithCharacters: chars + start
+                                            length: addrStart - 1];
       displayName = [displayName stringByTrimmingCharactersInSet: whitespace];
     }
 
@@ -472,12 +541,13 @@ static inline id parseDomainLiteral(NGMailAddressParser *self, BOOL _guessMode) 
           addrEnd = commaPos;
 
     /* setup for next run */
-    if (addrEnd != NSNotFound && [remainder length] > 0 && addrEnd+1 < [remainder length]-1)
-      remainder =
-        (NSMutableString *)[remainder substringFromIndex: addrEnd+1];
+    if (addrEnd != NSNotFound && len > 0 && addrEnd+1 < len-1)
+      start += addrEnd + 1;
     else
-      remainder = nil;
+      more = NO;
   }
+
+  free (chars);
 
   return [addressList componentsJoinedByString:@","];
 }
