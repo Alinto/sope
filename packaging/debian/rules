@@ -51,7 +51,7 @@ clean-controlfiles:
 debian/control: debian/control.in debian/rules
 	sed -e s/_SOPEVER_/$(SOPEVER)/g < debian/control.in > debian/control
 
-config.make:
+config.make: | debian/control
 	dh_testdir
 	CFLAGS="$(CFLAGS)" . $(GNUSTEP_SETUP); \
 		./configure --with-gnustep --enable-debug --disable-strip
