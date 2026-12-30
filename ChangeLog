@@ -1,3 +1,170 @@
+commit 007ab1e9d8e5d25b52bcdf64f94cda82a80e6996
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 30 09:17:04 2026 +0100
+
+    fix(build): wait for debian.control
+
+M	packaging/debian/rules
+
+commit 0128396a687d0fb8c9a0ff5f2b7979c3377ad63a
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Tue Dec 22 10:11:53 2026 +0100
+
+    fix(mail): parse long address headers in linear time and off the stack
+    
+    sanitizeMailAddresses copied and searched the rest of the header again for
+    each address, which was quadratic: a 96 KB header of short addresses took
+    about 20 seconds. It now walks one buffer with offsets and remembers the
+    next position of each delimiter. The output is unchanged.
+    
+    The token parsers also kept a stack buffer of the whole header length,
+    which a header of a few megabytes made overflow. These buffers are now
+    allocated on the heap.
+
+M	sope-mime/NGMail/NGMailAddressParser.m
+
+commit ad364d68fae1e970bb9c9530f30d85efab7bc2c9
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Tue Dec 15 16:15:04 2026 +0100
+
+    fix(imap): never send an IMAP command holding CR, LF or NUL
+    
+    SaneFolderName() only escaped backslashes and quotes. A folder name
+    holding CR LF (for example decoded from a URL) ended the quoted name and
+    started new IMAP commands in the user's session.
+    
+    SaneFolderName() now drops CR, LF and NUL, which a quoted string cannot
+    hold (RFC 3501). processCommand also refuses any tagged command holding
+    one of them, so no value can add a command line. Untagged continuation
+    data (literals) is not affected.
+
+M	sope-mime/NGImap4/NGImap4Client.m
+M	sope-mime/NGImap4/NGImap4Functions.m
+
+commit 2a6b130a0a2158e60f75668fdf435797a73f79f5
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Tue Dec 15 13:22:25 2026 +0100
+
+    fix(ldap): refuse to bind with a password that cannot be sent as it is
+
+M	sope-ldap/NGLdap/NGLdapConnection.m
+
+commit d1db59c146cf77b205e98d58d84197f1f44c57e1
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 9 15:16:21 2026 +0100
+
+    fix(mime): never write past the buffer when decoding encoded header words
+    
+    The output buffer of decodeQuotedPrintableValueOfMIMEHeaderField: is
+    sized from the raw header, assuming the decoded text is never longer.
+    That is false for charsets that turn one byte into several characters,
+    so the plain text after such an encoded word was written past the end of
+    the buffer. Headers are decoded when a folder is listed, so a single
+    received mail could corrupt the heap of the worker. Characters that do
+    not fit are now dropped, as decoded words already were.
+
+M	sope-mime/NGMail/NSData+MimeQP.m
+
+commit f096112c0b70acd8b21e2b4fe0e8a8e425ea60ab
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 9 11:41:01 2026 +0100
+
+    fix(core): stop URL unescaping at the end of the string and never abort on base64 decoding
+    
+    A string ending in '%' and a single hex digit made NGUnescapeUrlBuffer
+    read the terminating NUL as the second digit and step past it, copying
+    heap memory beyond the output buffer. Cookie names and values go through
+    it on every request, before authentication. The trailing "%X" is now kept
+    as is.
+    
+    stringByDecodingBase64 called abort() when the decoded bytes started with
+    a NUL byte, so Basic credentials such as "AAAA" killed the worker. It now
+    returns nil, as for any other undecodable value.
+
+M	sope-core/NGExtensions/FdExt.subproj/NSString+URLEscaping.m
+M	sope-core/NGExtensions/NGBase64Coding.m
+
+commit 9b0420b0717772de75297ffc52def869170edd1c
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 2 14:59:13 2026 +0100
+
+    fix(imap): encode search values as IMAP quoted strings
+
+M	sope-mime/NGImap4/EOQualifier+IMAPAdditions.m
+
+commit cb78db2f44f723e039045a4b55b710cabe2955b7
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 2 14:40:01 2026 +0100
+
+    fix(json): bound number parsing (long mantissa, long long overflow)
+
+M	sope-json/SBJson/Classes/SBJsonParser.m
+
+commit 3f9f2e92f6a50708ab1e357248b5aa71629960b7
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Wed Dec 2 14:20:44 2026 +0100
+
+    fix(ui): check the ressource name and path
+
+M	sope-appserver/NGObjWeb/WOResourceRequestHandler.m
+
+commit d1f14177038b701fede53f917e09eaecc6987133
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Fri Dec 4 09:34:33 2026 +0100
+
+    fix(auth): refuse a Basic auth login with control characters
+    
+    The login was written as is to the log on a failed authentication, so a
+    newline in it could add a forged line. Such a login is now refused as
+    malformed credentials before it is looked up or logged.
+
+M	sope-appserver/NGObjWeb/SoObjects/SoHTTPAuthenticator.m
+
+commit 1fc7b126a1e82dd770f0ce789aadcabfae30229b
+Author: QHivert <58397619+QHivert@users.noreply.github.com>
+Date:   Mon Dec 7 14:08:15 2026 +0100
+
+    Update SECURITY.md
+
+M	SECURITY.md
+
+commit 5d6cde40429952de6767adae01701ec15a7167fc
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Tue Nov 10 17:52:10 2026 +0100
+
+    #3121: add timeout to imap and smtp connection
+
+M	sope-core/NGStreams/NGActiveSSLSocket.m
+M	sope-core/NGStreams/NGActiveSocket.m
+M	sope-core/NGStreams/NGStreams/NGActiveSSLSocket.h
+M	sope-core/NGStreams/NGStreams/NGActiveSocket.h
+M	sope-mime/NGImap4/NGImap4Client.m
+M	sope-mime/NGMail/NGSmtpClient.m
+
+commit bc771afad3e49056d1e4c1f38edda17184684ffc
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Fri Nov 6 15:30:04 2026 +0100
+
+    chore(sec): add security.md
+
+A	SECURITY.md
+
+commit bd628a4093db94156df6df0b397e4954756539b3
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Fri Nov 6 14:46:05 2026 +0100
+
+    fix(smtp): use old gnustep friendly method for string
+
+M	sope-mime/NGMail/NGSmtpClient.m
+
+commit d6dd1e7141e9c7b216e1f88e3c3fc277499b97bd
+Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
+Date:   Mon Oct 12 12:13:11 2026 +0200
+
+    update Changelog
+
+M	ChangeLog
+
 commit 3ab2dbd914da710eb450a55779a7ed6867d4b040
 Author: Hivert Quentin <quentin.hivert.fr@gmail.com>
 Date:   Mon Oct 12 11:15:13 2026 +0200
