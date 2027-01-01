@@ -180,6 +180,13 @@ static char *iconv_wrapper(id self, char *_src, unsigned _srcLen,
   _fromEncode = [_fromEncode uppercaseString];
   _toEncode   = [_toEncode   uppercaseString];
 
+  /*
+    Outlook and Exchange label code page 949 as ks_c_5601-1987. glibc does not
+    know this name and GNU libiconv uses it for a different encoding.
+  */
+  if ([_fromEncode isEqualToString:@"KS_C_5601-1987"])
+    _fromEncode = @"CP949";
+
   if (0 && [_fromEncode isEqualToString:_toEncode]) {
     outlen = _srcLen;
     outbuf = calloc(sizeof(char), outlen+1);
